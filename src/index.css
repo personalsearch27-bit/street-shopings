@@ -1,0 +1,185 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --font-brush-display: 'Sedgwick Ave Display', 'Kaushan Script', cursive;
+    --font-brush-body: 'Kaushan Script', cursive;
+    --font-signature: 'Alex Brush', cursive;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #060608;
+    color: #f4f4f5;
+    font-family: var(--font-brush-body);
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.font-display {
+  font-family: var(--font-brush-display);
+}
+
+.font-brush {
+  font-family: var(--font-brush-body);
+}
+
+.font-signature {
+  font-family: var(--font-signature);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-brush-body);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes turntablePulse {
+  0% {
+    transform: translate(-50%, -50%) scale(0.84);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.78;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.22);
+    opacity: 0;
+  }
+}
+
+@keyframes spotlightSurge {
+  0% {
+    opacity: 0.15;
+  }
+  45% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0.15;
+  }
+}
+
+@keyframes streetZoomReveal {
+  0% {
+    opacity: 0.2;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.045);
+  }
+}
+
+.animate-turntable-pulse {
+  animation: turntablePulse 850ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-spotlight-surge {
+  animation: spotlightSurge 900ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-street-zoom {
+  animation: streetZoomReveal 700ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes netflixRibbonsZoom {
+  0% {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+  28% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  75% {
+    opacity: 0.95;
+    transform: scale(2.1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(3.4);
+  }
+}
+
+@keyframes netflixStreakSweep {
+  0% {
+    transform: scaleY(0.15) scaleX(0.7);
+    opacity: 0;
+  }
+  35% {
+    transform: scaleY(1.1) scaleX(1.35);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleY(1.4) scaleX(2.4);
+    opacity: 0;
+  }
+}
+
+@keyframes netflixTitleZoom {
+  0% {
+    opacity: 0;
+    transform: scale(0.78);
+    letter-spacing: 0.32em;
+  }
+  35% {
+    opacity: 1;
+    transform: scale(1.04);
+    letter-spacing: 0.16em;
+  }
+  80% {
+    opacity: 0.95;
+    transform: scale(1.32);
+    letter-spacing: 0.22em;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.05);
+    letter-spacing: 0.35em;
+  }
+}
+
+@keyframes storeEnterZoom {
+  0% {
+    opacity: 0;
+    transform: scale(1.18);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-netflix-ribbons {
+  animation: netflixRibbonsZoom 860ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-netflix-streak {
+  animation: netflixStreakSweep 840ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-netflix-title {
+  animation: netflixTitleZoom 860ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-store-enter {
+  animation: storeEnterZoom 680ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-turntable-pulse,
+  .animate-spotlight-surge,
+  .animate-street-zoom,
+  .animate-netflix-ribbons,
+  .animate-netflix-streak,
+  .animate-netflix-title,
+  .animate-store-enter {
+    animation: none;
+  }
+}
