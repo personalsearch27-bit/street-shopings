@@ -192,3 +192,45 @@ test('StoreBackendService handles full search, sort, add, recursive total, undo,
   assert.equal(checkout.order.queuePosition, 1);
   assert.equal(checkout.cart.totalItems, 0);
 });
+
+test('StoreBackendService tracks per-size inventory on add, block, undo, clear, and checkout', () => {
+  const service = new StoreBackendService(ALL_PRODUCTS);
+  const initialStock = service.getCartState().inventory['SD-101']['US 10'];
+  assert.equal(initialStock, 2);
+
+  // Sold-out size is rejected immediately
+  const soldOut = service.addToCart('SD-101', 'US 11');
+  assert.equal(soldOut.ok, false);
+
+  // Adding decrements available stock down to 0
+  const a1 = service.addToCart('SD-101', 'US 10');
+  assert.equal(a1.ok, true);
+  if (!a1.ok) return;
+  assert.equal(a1.cart.inventory['SD-101']['US 10'], 1);
+
+  const a2 = service.addToCart('SD-101', 'US 10');
+  assert.equal(a2.ok, true);
+  if (!a2.ok) return;
+  assert.equal(a2.cart.inventory['SD-101']['US 10'], 0);
+
+  // Third add is blocked once stock hits 0
+  const blocked = service.addToCart('SD-101', 'US 10');
+  assert.equal(blocked.ok, false);
+
+  // Undo restores stock from 0 -> 1
+  const afterUndo = service.undoLastCartAction();
+  assert.equal(afterUndo.inventory['SD-101']['US 10'], 1);
+
+  // Decrement removes item and restores stock to 2
+  const dec = service.updateCartQuantity('SD-101', 'US 10', -1);
+  assert.equal(dec.ok, true);
+  if (!dec.ok) return;
+  assert.equal(dec.cart.inventory['SD-101']['US 10'], 2);
+
+  // Checkout keeps reserved stock deducted
+  service.addToCart('TT-203', 'One Size'); // 2 -> 1
+  const ord = service.placeOrder();
+  assert.equal(ord.ok, true);
+  if (!ord.ok) return;
+  assert.equal(ord.cart.inventory['TT-203']['One Size'], 1);
+});

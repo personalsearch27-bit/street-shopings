@@ -28,16 +28,39 @@ import {
   SOLE_WALL_PRODUCTS,
   THREAD_BOUTIQUE_IMAGE_SRC,
   THREAD_BOUTIQUE_PRODUCTS,
+  getTotalProductStock,
   type CartItem,
   type StoreProduct,
 } from '../utils/storeCatalog';
+import {
+  addCartItemRequest,
+  clearCartRequest,
+  fetchCartState,
+  hydrateLocalCartFromItems,
+  placeOrderRequest,
+  undoCartRequest,
+  updateCartItemRequest,
+} from '../utils/storeApiClient';
+import {
+  loadUserCart,
+  loadUserOrders,
+  saveOrderToFirestore,
+  syncUserCartToFirestore,
+  type PersistedOrderRecord,
+} from '../lib/firestoreStore';
 import {
   playDropTransitionSound,
   playGoLaunchSound,
   playStorePortalSound,
 } from '../utils/soundEffects';
+import { AccountButton } from './AccountButton';
+import { useAuth } from './AuthContext';
 import { CartDrawer, type PlacedOrderSummary } from './CartDrawer';
-import { CatalogSearchModal } from './CatalogSearchModal';
+import {
+  CatalogSearchModal,
+  type CatalogModalTab,
+} from './CatalogSearchModal';
+import { GarageIntroOverlay } from './GarageIntroOverlay';
 import { InteractiveWallShowcase } from './InteractiveWallShowcase';
 import { NetflixPortalOverlay } from './NetflixPortalOverlay';
 import { ProductDetailView } from './ProductDetailView';
@@ -65,9 +88,13 @@ interface CartApiState {
   totalItems: number;
   totalCostUsd: number;
   canUndo: boolean;
+  inventory?: Record<string, Record<string, number>>;
 }
 
 export function GarageStage() {
+  const { user, authReady } = useAuth();
+  const [introVisible, setIntroVisible] = useState(true);
+  const [introRevealed, setIntroRevealed] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [transitionCount, setTransitionCount] = useState(0);
   const [wakeKey, setWakeKey] = useState(0);
@@ -90,11 +117,16 @@ export function GarageStage() {
   const [cartTotalItems, setCartTotalItems] = useState(0);
   const [cartTotalCostUsd, setCartTotalCostUsd] = useState(0);
   const [cartCanUndo, setCartCanUndo] = useState(false);
+  const [inventoryBySku, setInventoryBySku] = useState<
+    Record<string, Record<string, number>>
+  >({});
   const [cartBusy, setCartBusy] = useState(false);
   const [cartError, setCartError] = useState<string | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
+  const [catalogTab, setCatalogTab] = useState<CatalogModalTab>('catalog');
   const [streetNotice, setStreetNotice] = useState<string | null>(null);
+  const [recentOrders, setRecentOrders] = useState<PersistedOrderRecord[]>([]);
 
   const vehicleWrapRef = useRef<HTMLDivElement | null>(null);
   const shadowRef = useRef<HTMLDivElement | null>(null);
@@ -102,6 +134,7 @@ export function GarageStage() {
   const animRafRef = useRef<number>(0);
   const fadeTimerRef = useRef<number | null>(null);
   const portalTimerRef = useRef<number | null>(null);
+  const hydratedUidRef = useRef<string | null>(null);
 
   const activeVehicle = GARAGE_VEHICLES[activeIndex];
   const currentShopObj =
@@ -119,25 +152,89 @@ export function GarageStage() {
       typeof data.totalCostUsd === 'number' ? data.totalCostUsd : 0
     );
     setCartCanUndo(Boolean(data.canUndo));
+    if (data.inventory && typeof data.inventory === 'object') {
+      setInventoryBySku(data.inventory);
+    }
   }, []);
 
-  // Hydrate shopping cart from CS-250 backend on mount
+  const refreshOrders = useCallback(async () => {
+    if (!user?.uid) {
+      setRecentOrders([]);
+      return;
+    }
+    try {
+      const orders = await loadUserOrders(user.uid);
+      setRecentOrders(orders);
+    } catch {
+      // Non-fatal; dropdown shows existing state
+    }
+  }, [user?.uid]);
+
+  // Hydrate shopping cart from CS-250 backend (or local fallback when signed out)
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/cart')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: CartApiState | null) => {
+    fetchCartState()
+      .then((data) => {
         if (!cancelled && data) {
           applyCartSnapshot(data);
         }
       })
       .catch(() => {
-        // Leave cart empty if backend is unreachable on initial boot
+        // Leave cart empty if unreachable
       });
     return () => {
       cancelled = true;
     };
   }, [applyCartSnapshot]);
+
+  // Sync Firestore cart & order history whenever Google Auth state settles
+  useEffect(() => {
+    if (!authReady) return;
+    if (!user?.uid) {
+      hydratedUidRef.current = null;
+      setRecentOrders([]);
+      return;
+    }
+    if (hydratedUidRef.current === user.uid) return;
+    hydratedUidRef.current = user.uid;
+
+    let cancelled = false;
+    const uid = user.uid;
+
+    (async () => {
+      try {
+        const [cloudItems, cloudOrders] = await Promise.all([
+          loadUserCart(uid),
+          loadUserOrders(uid),
+        ]);
+        if (cancelled) return;
+        setRecentOrders(cloudOrders);
+
+        if (cloudItems.length > 0) {
+          const synced = hydrateLocalCartFromItems(
+            cloudItems.map((it) => ({
+              sku: it.product.sku,
+              size: it.size,
+              quantity: it.quantity,
+            }))
+          );
+          applyCartSnapshot(synced);
+        } else {
+          // If the user had local items before signing in, push them up to Firestore
+          const localSnap = await fetchCartState();
+          if (!cancelled && localSnap.items.length > 0) {
+            await syncUserCartToFirestore(uid, localSnap.items);
+          }
+        }
+      } catch {
+        // Keep local CS-250 cart active if Firestore is temporarily unreachable
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [applyCartSnapshot, authReady, user?.uid]);
 
   // Preload backdrop, 4 vehicle cutouts, 4 street shop hover images, and store interiors
   useEffect(() => {
@@ -262,9 +359,10 @@ export function GarageStage() {
     [activeVehicle.stageScale, activeVehicle.stageYOffsetPct, stopAnimationLoop]
   );
 
-  // Run initial entrance drop on mount and on every vehicle switch
+  // Run entrance drop when intro reveals the garage and on every vehicle switch
   const hasMountedRef = useRef(false);
   useEffect(() => {
+    if (!introRevealed) return;
     const isSwitch = hasMountedRef.current;
     hasMountedRef.current = true;
     runDropAnimation(isSwitch && soundEnabled);
@@ -273,7 +371,16 @@ export function GarageStage() {
       stopAnimationLoop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeIndex, transitionCount]);
+  }, [activeIndex, transitionCount, introRevealed]);
+
+  const handleIntroRevealStart = useCallback(() => {
+    setIntroRevealed(true);
+  }, []);
+
+  const handleIntroComplete = useCallback(() => {
+    setIntroVisible(false);
+    setIntroRevealed(true);
+  }, []);
 
   const switchByDirection = useCallback((direction: SwitchDirection) => {
     setActiveIndex((prev) =>
@@ -431,31 +538,39 @@ export function GarageStage() {
     [soundEnabled]
   );
 
+  const persistCartInCloud = useCallback(
+    async (items: readonly CartItem[]) => {
+      if (!user?.uid) return;
+      try {
+        await syncUserCartToFirestore(user.uid, items);
+      } catch {
+        setCartError('Saved locally — cloud sync will retry after sign-in.');
+      }
+    },
+    [user?.uid]
+  );
+
   const handleAddToCart = useCallback(
     async (product: StoreProduct, size: string): Promise<boolean> => {
       setCartBusy(true);
       setCartError(null);
       try {
-        const res = await fetch('/api/cart/items', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ productId: product.sku, size }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          setCartError(data?.error ?? 'Could not add item to bag.');
+        const result = await addCartItemRequest(product.sku, size);
+        if (!result.ok) {
+          setCartError(result.error);
           return false;
         }
-        applyCartSnapshot(data as CartApiState);
+        applyCartSnapshot(result.cart);
+        void persistCartInCloud(result.cart.items);
         return true;
       } catch {
-        setCartError('Network error while adding item.');
+        setCartError('Could not add item to bag.');
         return false;
       } finally {
         setCartBusy(false);
       }
     },
-    [applyCartSnapshot]
+    [applyCartSnapshot, persistCartInCloud]
   );
 
   const handleUpdateCartQuantity = useCallback(
@@ -463,79 +578,78 @@ export function GarageStage() {
       setCartBusy(true);
       setCartError(null);
       try {
-        const res = await fetch('/api/cart/items', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ productId, size, delta }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          setCartError(data?.error ?? 'Could not update item quantity.');
+        const result = await updateCartItemRequest(productId, size, delta);
+        if (!result.ok) {
+          setCartError(result.error);
           return;
         }
-        applyCartSnapshot(data as CartApiState);
+        applyCartSnapshot(result.cart);
+        void persistCartInCloud(result.cart.items);
       } catch {
-        setCartError('Network error while updating bag.');
+        setCartError('Could not update item quantity.');
       } finally {
         setCartBusy(false);
       }
     },
-    [applyCartSnapshot]
+    [applyCartSnapshot, persistCartInCloud]
   );
 
   const handleUndoCart = useCallback(async () => {
     setCartBusy(true);
     setCartError(null);
     try {
-      const res = await fetch('/api/cart/undo', { method: 'POST' });
-      const data = await res.json();
-      if (res.ok) {
-        applyCartSnapshot(data as CartApiState);
-      }
+      const cartState = await undoCartRequest();
+      applyCartSnapshot(cartState);
+      void persistCartInCloud(cartState.items);
     } catch {
       setCartError('Unable to undo right now.');
     } finally {
       setCartBusy(false);
     }
-  }, [applyCartSnapshot]);
+  }, [applyCartSnapshot, persistCartInCloud]);
 
   const handleClearCart = useCallback(async () => {
     setCartBusy(true);
     setCartError(null);
     try {
-      const res = await fetch('/api/cart', { method: 'DELETE' });
-      const data = await res.json();
-      if (res.ok) {
-        applyCartSnapshot(data as CartApiState);
-      }
+      const cartState = await clearCartRequest();
+      applyCartSnapshot(cartState);
+      void persistCartInCloud(cartState.items);
     } catch {
       setCartError('Unable to clear bag right now.');
     } finally {
       setCartBusy(false);
     }
-  }, [applyCartSnapshot]);
+  }, [applyCartSnapshot, persistCartInCloud]);
 
   const handleCheckout = useCallback(async (): Promise<PlacedOrderSummary | null> => {
     setCartBusy(true);
     setCartError(null);
+    const itemsSnapshot = cart.slice();
     try {
-      const res = await fetch('/api/orders', { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) {
-        setCartError(data?.error ?? 'Could not reserve order.');
+      const result = await placeOrderRequest();
+      if (!result.ok) {
+        setCartError(result.error);
         return null;
       }
-      if (data?.cart) {
-        applyCartSnapshot(data.cart as CartApiState);
+      applyCartSnapshot(result.cart);
+      if (user?.uid) {
+        try {
+          await saveOrderToFirestore(user.uid, result.order, itemsSnapshot);
+          await syncUserCartToFirestore(user.uid, []);
+          void refreshOrders();
+        } catch {
+          setCartError('Order reserved locally — cloud save failed.');
+        }
       }
-      return data?.order as PlacedOrderSummary;
+      return result.order;
     } catch {
-      setCartError('Network error while reserving order.');
+      setCartError('Could not reserve order.');
       return null;
     } finally {
       setCartBusy(false);
     }
-  }, [applyCartSnapshot]);
+  }, [applyCartSnapshot, cart, refreshOrders, user?.uid]);
 
   const handleReplayVideo = useCallback(() => {
     if (fadeTimerRef.current) {
@@ -620,6 +734,7 @@ export function GarageStage() {
   const isDeparted = stageMode === 'departed';
   const isExteriorMode =
     isVideoActive || isStreetActive || isEnteringStore || isStoreWall;
+  const isShoppingView = isStreetActive || isEnteringStore || isStoreWall;
 
   const activeWallImageSrc =
     enteredStore === 'thread-theory'
@@ -644,6 +759,13 @@ export function GarageStage() {
       data-entered-store={enteredStore ?? 'none'}
       data-transition-count={transitionCount}
     >
+      {/* Opening Black-Screen Typing + Netflix Zoom-In Intro */}
+      {introVisible && (
+        <GarageIntroOverlay
+          onRevealStart={handleIntroRevealStart}
+          onComplete={handleIntroComplete}
+        />
+      )}
       {/* Top Showroom Bar */}
       <header className="relative z-40 flex items-center justify-between gap-2 px-4 py-3.5 md:px-10 md:py-6 bg-gradient-to-b from-[#060608]/90 via-[#060608]/45 to-transparent">
         <div className="flex items-baseline gap-3 min-w-0">
@@ -694,11 +816,15 @@ export function GarageStage() {
               <span className="hidden sm:inline">Back to Garage</span>
             </button>
           )}
-          {(isStreetActive || isStoreWall || cartCount > 0) && (
+          {/* Search & Bag are intentionally hidden inside the Garage view */}
+          {isShoppingView && (
             <>
               <button
                 type="button"
-                onClick={() => setCatalogOpen(true)}
+                onClick={() => {
+                  setCatalogTab('catalog');
+                  setCatalogOpen(true);
+                }}
                 aria-label="Search and sort catalog"
                 data-testid="open-catalog-btn"
                 className="font-brush flex items-center gap-1.5 rounded-md border border-white/20 bg-zinc-950/85 px-2.5 py-1.5 text-xs text-zinc-100 transition-colors duration-150 hover:border-[#FF2A1F] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2A1F] whitespace-nowrap sm:px-3.5 sm:py-2 sm:text-sm"
@@ -727,6 +853,10 @@ export function GarageStage() {
               </button>
             </>
           )}
+          <AccountButton
+            recentOrders={recentOrders}
+            onRefreshOrders={() => void refreshOrders()}
+          />
           {!isStoreWall && (
             <span
               className="font-mono-tabular text-sm tracking-wider text-zinc-300 whitespace-nowrap sm:text-base"
@@ -762,7 +892,24 @@ export function GarageStage() {
             className="pointer-events-none absolute inset-0 h-full w-full object-cover"
           />
 
-          {/* 2. Overhead Spotlight Surge Cone */}
+          {/* 2. Flickering Overhead Spotlight Cone + Fixture Glint */}
+          <div
+            aria-hidden="true"
+            data-testid="overhead-flicker-light"
+            className="animate-overhead-flicker pointer-events-none absolute left-1/2 top-0 h-[88%] w-[52%] -translate-x-1/2"
+            style={{
+              background:
+                'radial-gradient(ellipse 54% 90% at 50% 0%, rgba(255,248,238,0.62) 0%, rgba(255,58,42,0.16) 46%, rgba(6,6,8,0) 78%)',
+            }}
+          />
+          <div
+            aria-hidden="true"
+            className="animate-overhead-glint pointer-events-none absolute left-1/2 top-[1.2%] h-[5.5%] w-[32%] -translate-x-1/2"
+            style={{
+              background:
+                'radial-gradient(ellipse 50% 50% at 50% 50%, rgba(255,248,236,0.72) 0%, rgba(255,220,200,0.22) 45%, rgba(255,255,255,0) 100%)',
+            }}
+          />
           <div
             key={`spot-${pulseKey}`}
             aria-hidden="true"
@@ -773,7 +920,45 @@ export function GarageStage() {
             }}
           />
 
-          {/* 3. Dynamic Turntable Contact Shadow */}
+          {/* 3. Dynamic Turntable Contact Shadow + Crisp Elliptical Rotating Rim Sweep */}
+          <svg
+            viewBox="0 0 600 120"
+            aria-hidden="true"
+            className={`pointer-events-none absolute z-[9] transition-opacity duration-300 ${
+              isExteriorMode ? 'opacity-0' : 'opacity-85'
+            }`}
+            style={{
+              left: '50%',
+              top: '80.5%',
+              width: '56%',
+              height: '13.5%',
+              transform: 'translate(-50%, -50%)',
+              overflow: 'visible',
+            }}
+          >
+            <ellipse
+              cx="300"
+              cy="60"
+              rx="288"
+              ry="52"
+              fill="none"
+              stroke="rgba(255,42,31,0.22)"
+              strokeWidth="2"
+            />
+            <ellipse
+              cx="300"
+              cy="60"
+              rx="288"
+              ry="52"
+              fill="none"
+              stroke="rgba(255,66,52,0.82)"
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeDasharray="190 950"
+              className="animate-turntable-dash"
+            />
+          </svg>
+
           <div
             ref={shadowRef}
             aria-hidden="true"
@@ -806,37 +991,46 @@ export function GarageStage() {
             />
           )}
 
-          {/* 5. Active Vehicle Cutout (hidden when exterior street/store layers are active) */}
+          {/* 5. Active Vehicle Cutout with Smooth Display Turntable Rotation */}
           <div
             ref={vehicleWrapRef}
             className={`pointer-events-none absolute inset-0 z-10 flex items-center justify-center will-change-transform transition-opacity duration-200 ${
               isExteriorMode ? 'opacity-0 invisible' : ''
             }`}
           >
-            {imageFailed[activeVehicle.id] ? (
-              <div className="flex flex-col items-center justify-center rounded-lg border border-white/15 bg-zinc-950/90 px-8 py-6 text-center">
-                <span className="font-display text-3xl tracking-wider text-white">
-                  {activeVehicle.manufacturer} {activeVehicle.name}
-                </span>
-                <span className="font-signature mt-1 text-2xl text-[#FF2A1F]">
-                  {activeVehicle.signatureText}
-                </span>
-              </div>
-            ) : (
-              <img
-                key={activeVehicle.id}
-                src={activeVehicle.imageSrc}
-                alt={`${activeVehicle.manufacturer} ${activeVehicle.name}`}
-                referrerPolicy="no-referrer"
-                onError={() =>
-                  setImageFailed((prev) => ({
-                    ...prev,
-                    [activeVehicle.id]: true,
-                  }))
-                }
-                className="h-full w-full object-cover drop-shadow-[0_12px_22px_rgba(0,0,0,0.75)]"
-              />
-            )}
+            <div
+              data-testid="vehicle-turntable-rotator"
+              className={`flex h-full w-full items-center justify-center will-change-transform ${
+                stageMode === 'idle' && !isExteriorMode
+                  ? 'animate-vehicle-turntable'
+                  : ''
+              }`}
+            >
+              {imageFailed[activeVehicle.id] ? (
+                <div className="flex flex-col items-center justify-center rounded-lg border border-white/15 bg-zinc-950/90 px-8 py-6 text-center">
+                  <span className="font-display text-3xl tracking-wider text-white">
+                    {activeVehicle.manufacturer} {activeVehicle.name}
+                  </span>
+                  <span className="font-signature mt-1 text-2xl text-[#FF2A1F]">
+                    {activeVehicle.signatureText}
+                  </span>
+                </div>
+              ) : (
+                <img
+                  key={activeVehicle.id}
+                  src={activeVehicle.imageSrc}
+                  alt={`${activeVehicle.manufacturer} ${activeVehicle.name}`}
+                  referrerPolicy="no-referrer"
+                  onError={() =>
+                    setImageFailed((prev) => ({
+                      ...prev,
+                      [activeVehicle.id]: true,
+                    }))
+                  }
+                  className="h-full w-full object-cover"
+                />
+              )}
+            </div>
           </div>
 
           {/* 6. Real-Time Volumetric Smoke Canvas Overlay */}
@@ -874,6 +1068,7 @@ export function GarageStage() {
               wallImageSrc={activeWallImageSrc}
               wallAlt={`${enteredShopObj?.name ?? 'Store'} interior product wall`}
               products={activeWallProducts}
+              liveInventory={inventoryBySku}
               accentHex={activeStoreAccent}
               glowRgba={activeStoreGlow}
               onSelectProduct={(product) => setSelectedProduct(product)}
@@ -1031,7 +1226,17 @@ export function GarageStage() {
               </div>
               <p className="font-brush mt-0.5 text-xs text-zinc-300 sm:text-sm">
                 {hoveredWallProduct
-                  ? `$${hoveredWallProduct.priceUsd} · ${hoveredWallProduct.colorway} · Click to inspect & add to cart`
+                  ? (() => {
+                      const totalStock = getTotalProductStock(
+                        hoveredWallProduct,
+                        inventoryBySku
+                      );
+                      const stockText =
+                        totalStock <= 0
+                          ? 'Out of stock'
+                          : `${totalStock} in stock`;
+                      return `$${hoveredWallProduct.priceUsd} · ${stockText} · ${hoveredWallProduct.colorway} · Click to inspect & add to cart`;
+                    })()
                   : enteredStore === 'thread-theory'
                     ? 'Move cursor over any garment or carry piece to lift & glow — click to open details'
                     : 'Move cursor over a sneaker on the wall to lift & glow — click to open details'}
@@ -1241,6 +1446,7 @@ export function GarageStage() {
       {selectedProduct && (
         <ProductDetailView
           product={selectedProduct}
+          liveInventory={inventoryBySku}
           wallImageSrc={
             selectedProduct.store === 'thread-theory'
               ? THREAD_BOUTIQUE_IMAGE_SRC
@@ -1259,10 +1465,12 @@ export function GarageStage() {
         />
       )}
 
-      {/* Search by Name / ID & Sort by Price Modal (CS-250 API backed) */}
+      {/* Search by Name / ID, Sort by Price & C++ Details Modal */}
       <CatalogSearchModal
         open={catalogOpen}
         defaultStore={enteredStore ?? 'all'}
+        initialTab={catalogTab}
+        liveInventory={inventoryBySku}
         onClose={() => setCatalogOpen(false)}
         onInspectProduct={(product) => {
           setCatalogOpen(false);
@@ -1278,6 +1486,7 @@ export function GarageStage() {
         totalItems={cartTotalItems}
         totalCostUsd={cartTotalCostUsd}
         canUndo={cartCanUndo}
+        liveInventory={inventoryBySku}
         busy={cartBusy}
         errorMsg={cartError}
         onClose={() => setCartOpen(false)}
@@ -1291,6 +1500,11 @@ export function GarageStage() {
           void handleClearCart();
         }}
         onCheckout={handleCheckout}
+        onViewCodeDetails={() => {
+          setCartOpen(false);
+          setCatalogTab('details');
+          setCatalogOpen(true);
+        }}
       />
     </main>
   );

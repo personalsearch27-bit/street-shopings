@@ -28,8 +28,34 @@ export interface StoreProduct {
   material: string;
   description: string;
   sizes: readonly string[];
+  stock: Readonly<Record<string, number>>;
   detailImageSrc: string;
   wallBox: WallProductBox;
+}
+
+export function getProductSizeStock(
+  product: Pick<StoreProduct, 'stock'>,
+  size: string,
+  liveInventory?: Readonly<Record<string, Readonly<Record<string, number>>>>
+): number {
+  const fromLive = liveInventory?.[(product as StoreProduct).sku]?.[size];
+  if (typeof fromLive === 'number') return Math.max(0, fromLive);
+  const base = product.stock[size];
+  return typeof base === 'number' ? Math.max(0, base) : 0;
+}
+
+export function getTotalProductStock(
+  product: Pick<StoreProduct, 'sku' | 'sizes' | 'stock'>,
+  liveInventory?: Readonly<Record<string, Readonly<Record<string, number>>>>
+): number {
+  const skuMap = liveInventory?.[product.sku];
+  let total = 0;
+  for (let i = 0; i < product.sizes.length; i++) {
+    const size = product.sizes[i];
+    const qty = skuMap && typeof skuMap[size] === 'number' ? skuMap[size] : product.stock[size];
+    if (typeof qty === 'number' && qty > 0) total += qty;
+  }
+  return total;
 }
 
 export const SOLE_WALL_PRODUCTS: readonly StoreProduct[] = [
@@ -45,6 +71,7 @@ export const SOLE_WALL_PRODUCTS: readonly StoreProduct[] = [
     description:
       'Elevated high-top silhouette anchored in deep crimson overlays, perforated vamp breathing channels, and vintage sail midsoles.',
     sizes: ['US 7', 'US 8', 'US 9', 'US 10', 'US 11', 'US 12'],
+    stock: { 'US 7': 2, 'US 8': 4, 'US 9': 3, 'US 10': 2, 'US 11': 0, 'US 12': 1 },
     detailImageSrc: PEDESTAL_BRED_IMAGE_SRC,
     wallBox: { leftPct: 17.8, topPct: 30.8, widthPct: 16.8, heightPct: 18.2 },
   },
@@ -60,6 +87,7 @@ export const SOLE_WALL_PRODUCTS: readonly StoreProduct[] = [
     description:
       'Architectural flagship high-cut trainer combining sculpted carbon armor panels, crimson suede accents, and high-rebound Air cushioning.',
     sizes: ['US 7', 'US 8', 'US 9', 'US 10', 'US 11', 'US 12'],
+    stock: { 'US 7': 1, 'US 8': 3, 'US 9': 2, 'US 10': 4, 'US 11': 2, 'US 12': 1 },
     detailImageSrc: PEDESTAL_BRED_IMAGE_SRC,
     wallBox: { leftPct: 39.4, topPct: 23.6, widthPct: 21.0, heightPct: 24.4 },
   },
@@ -75,6 +103,7 @@ export const SOLE_WALL_PRODUCTS: readonly StoreProduct[] = [
     description:
       'Crisp two-tone court classic balanced with razor-sharp black collar wings, reinforced heel counter, and dual-lace options.',
     sizes: ['US 7', 'US 8', 'US 9', 'US 10', 'US 11', 'US 12'],
+    stock: { 'US 7': 3, 'US 8': 5, 'US 9': 4, 'US 10': 2, 'US 11': 1, 'US 12': 0 },
     detailImageSrc: PEDESTAL_FRAGMENT_IMAGE_SRC,
     wallBox: { leftPct: 67.2, topPct: 26.5, widthPct: 19.2, heightPct: 21.2 },
   },
@@ -90,6 +119,7 @@ export const SOLE_WALL_PRODUCTS: readonly StoreProduct[] = [
     description:
       'Featherweight low-profile runner engineered for late-night asphalt response with reflective heel piping and responsive foam.',
     sizes: ['US 7', 'US 8', 'US 9', 'US 10', 'US 11', 'US 12'],
+    stock: { 'US 7': 4, 'US 8': 6, 'US 9': 5, 'US 10': 3, 'US 11': 2, 'US 12': 2 },
     detailImageSrc: PEDESTAL_FRAGMENT_IMAGE_SRC,
     wallBox: { leftPct: 17.6, topPct: 57.6, widthPct: 17.4, heightPct: 20.2 },
   },
@@ -105,6 +135,7 @@ export const SOLE_WALL_PRODUCTS: readonly StoreProduct[] = [
     description:
       'Monochromatic alabaster runner crafted with breathable zonal knit tension and an organic rocker outsole for effortless stride.',
     sizes: ['US 7', 'US 8', 'US 9', 'US 10', 'US 11', 'US 12'],
+    stock: { 'US 7': 2, 'US 8': 2, 'US 9': 1, 'US 10': 0, 'US 11': 3, 'US 12': 1 },
     detailImageSrc: PEDESTAL_FRAGMENT_IMAGE_SRC,
     wallBox: { leftPct: 40.4, topPct: 59.8, widthPct: 19.4, heightPct: 18.0 },
   },
@@ -120,6 +151,7 @@ export const SOLE_WALL_PRODUCTS: readonly StoreProduct[] = [
     description:
       'Low-cut street icon finished in torch-red heel wraps, obsidian leather quarters, and crisp white midsole contrast.',
     sizes: ['US 7', 'US 8', 'US 9', 'US 10', 'US 11', 'US 12'],
+    stock: { 'US 7': 3, 'US 8': 3, 'US 9': 4, 'US 10': 2, 'US 11': 2, 'US 12': 1 },
     detailImageSrc: PEDESTAL_BRED_IMAGE_SRC,
     wallBox: { leftPct: 68.2, topPct: 57.0, widthPct: 19.4, heightPct: 20.6 },
   },
@@ -138,6 +170,7 @@ export const THREAD_BOUTIQUE_PRODUCTS: readonly StoreProduct[] = [
     description:
       'Drop-shoulder studio hoodie featuring minimalist metallic hanger crest embroidery and double-lined hood structure.',
     sizes: ['S', 'M', 'L', 'XL'],
+    stock: { S: 3, M: 5, L: 4, XL: 2 },
     detailImageSrc: THREAD_BOUTIQUE_IMAGE_SRC,
     wallBox: { leftPct: 24.5, topPct: 41.5, widthPct: 11.8, heightPct: 28.5 },
   },
@@ -153,6 +186,7 @@ export const THREAD_BOUTIQUE_PRODUCTS: readonly StoreProduct[] = [
     description:
       'Structured architectural overshirt cut with concealed placket stitching and crisp tailored cuffs.',
     sizes: ['S', 'M', 'L', 'XL'],
+    stock: { S: 2, M: 3, L: 1, XL: 0 },
     detailImageSrc: THREAD_BOUTIQUE_IMAGE_SRC,
     wallBox: { leftPct: 51.8, topPct: 42.0, widthPct: 9.2, heightPct: 28.0 },
   },
@@ -168,6 +202,7 @@ export const THREAD_BOUTIQUE_PRODUCTS: readonly StoreProduct[] = [
     description:
       'Carry-on duffel finished with solid brass hardware, padded shoulder strap, and signature Thread Theory crest.',
     sizes: ['One Size'],
+    stock: { 'One Size': 2 },
     detailImageSrc: THREAD_BOUTIQUE_IMAGE_SRC,
     wallBox: { leftPct: 64.2, topPct: 22.5, widthPct: 14.5, heightPct: 13.0 },
   },
@@ -183,6 +218,7 @@ export const THREAD_BOUTIQUE_PRODUCTS: readonly StoreProduct[] = [
     description:
       'Tapered straight-leg denim woven on vintage shuttle looms with custom matte rivets and reinforced pocket bags.',
     sizes: ['30', '32', '34', '36'],
+    stock: { '30': 4, '32': 3, '34': 2, '36': 1 },
     detailImageSrc: THREAD_BOUTIQUE_IMAGE_SRC,
     wallBox: { leftPct: 23.0, topPct: 73.5, widthPct: 43.0, heightPct: 14.0 },
   },

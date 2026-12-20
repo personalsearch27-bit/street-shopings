@@ -32,6 +32,7 @@ export class ProductRecord {
   public readonly material: string;
   public readonly description: string;
   public readonly sizes: readonly string[];
+  private readonly stockCounts: number[];
   public readonly detailImageSrc: string;
   public readonly wallBox: StoreProduct['wallBox'];
 
@@ -45,12 +46,16 @@ export class ProductRecord {
     this.colorway = source.colorway;
     this.material = source.material;
     this.description = source.description;
-    // Copy sizes array using an explicit index loop (Lecture 2)
+    // Copy sizes & parallel stock arrays using explicit index loops (Lecture 2)
     const sizeCopy: string[] = new Array(source.sizes.length);
+    const stockCopy: number[] = new Array(source.sizes.length);
     for (let i = 0; i < source.sizes.length; i++) {
       sizeCopy[i] = source.sizes[i];
+      const rawQty = source.stock[source.sizes[i]];
+      stockCopy[i] = typeof rawQty === 'number' && rawQty > 0 ? Math.floor(rawQty) : 0;
     }
     this.sizes = sizeCopy;
+    this.stockCounts = stockCopy;
     this.detailImageSrc = source.detailImageSrc;
     this.wallBox = {
       leftPct: source.wallBox.leftPct,
@@ -60,13 +65,55 @@ export class ProductRecord {
     };
   }
 
-  public hasSize(size: string): boolean {
+  public findSizeIndex(size: string): number {
     for (let i = 0; i < this.sizes.length; i++) {
       if (this.sizes[i] === size) {
-        return true;
+        return i;
       }
     }
-    return false;
+    return -1;
+  }
+
+  public hasSize(size: string): boolean {
+    return this.findSizeIndex(size) !== -1;
+  }
+
+  public getStock(size: string): number {
+    const idx = this.findSizeIndex(size);
+    return idx === -1 ? 0 : this.stockCounts[idx];
+  }
+
+  public getTotalStock(): number {
+    let total = 0;
+    for (let i = 0; i < this.stockCounts.length; i++) {
+      total += this.stockCounts[i];
+    }
+    return total;
+  }
+
+  public decrementStock(size: string, qty: number = 1): boolean {
+    const idx = this.findSizeIndex(size);
+    if (idx === -1 || qty <= 0 || this.stockCounts[idx] < qty) {
+      return false;
+    }
+    this.stockCounts[idx] = this.stockCounts[idx] - qty;
+    return true;
+  }
+
+  public restoreStock(size: string, qty: number = 1): void {
+    const idx = this.findSizeIndex(size);
+    if (idx === -1 || qty <= 0) {
+      return;
+    }
+    this.stockCounts[idx] = this.stockCounts[idx] + qty;
+  }
+
+  public getStockSnapshot(): Record<string, number> {
+    const snap: Record<string, number> = {};
+    for (let i = 0; i < this.sizes.length; i++) {
+      snap[this.sizes[i]] = this.stockCounts[i];
+    }
+    return snap;
   }
 
   public toPlainObject(): StoreProduct {
@@ -85,6 +132,7 @@ export class ProductRecord {
       material: this.material,
       description: this.description,
       sizes: sizeCopy,
+      stock: this.getStockSnapshot(),
       detailImageSrc: this.detailImageSrc,
       wallBox: {
         leftPct: this.wallBox.leftPct,
@@ -910,6 +958,7 @@ export interface CartSnapshotResponse {
   totalCostUsd: number;
   canUndo: boolean;
   linkedListNodes: number;
+  inventory: Record<string, Record<string, number>>;
 }
 
 export class StoreBackendService {
@@ -1038,6 +1087,30 @@ export class StoreBackendService {
     };
   }
 
+  public getInventorySnapshot(): Record<string, Record<string, number>> {
+    const inv: Record<string, Record<string, number>> = {};
+    for (let i = 0; i < this.catalogVector.size(); i++) {
+      const rec = this.catalogVector.getAt(i);
+      inv[rec.sku] = rec.getStockSnapshot();
+    }
+    return inv;
+  }
+
+  private adjustInventoryForCart(
+    list: ShoppingCartLinkedList,
+    mode: 'restore' | 'decrement'
+  ): void {
+    let curr = list.getHead();
+    while (curr !== null) {
+      if (mode === 'restore') {
+        curr.product.restoreStock(curr.size, curr.quantity);
+      } else {
+        curr.product.decrementStock(curr.size, curr.quantity);
+      }
+      curr = curr.next;
+    }
+  }
+
   public getCartState(): CartSnapshotResponse {
     const head = this.cartList.getHead();
     return {
@@ -1046,6 +1119,7 @@ export class StoreBackendService {
       totalCostUsd: calculateTotalCostRecursive(head),
       canUndo: !this.undoStack.isEmpty(),
       linkedListNodes: this.cartList.getLength(),
+      inventory: this.getInventorySnapshot(),
     };
   }
 
@@ -1060,7 +1134,11 @@ export class StoreBackendService {
     if (!product.hasSize(size)) {
       return { ok: false, error: 'Selected size is not available.' };
     }
+    if (product.getStock(size) <= 0) {
+      return { ok: false, error: `${product.name} (${size}) is out of stock.` };
+    }
     this.undoStack.push(this.cartList.clone());
+    product.decrementStock(size, 1);
     this.cartList.addOrIncrement(product, size);
     return { ok: true, cart: this.getCartState() };
   }
@@ -1077,15 +1155,34 @@ export class StoreBackendService {
     if (existing === null) {
       return { ok: false, error: 'Item not found in cart.' };
     }
+    if (delta > 0) {
+      const available = existing.product.getStock(size);
+      if (available <= 0) {
+        return {
+          ok: false,
+          error: `No more stock available for ${existing.product.name} (${size}).`,
+        };
+      }
+      const allowedAdd = delta < available ? delta : available;
+      this.undoStack.push(this.cartList.clone());
+      existing.product.decrementStock(size, allowedAdd);
+      this.cartList.updateQuantity(productIdOrSku, size, allowedAdd);
+      return { ok: true, cart: this.getCartState() };
+    }
+
+    const removeCount = -delta < existing.quantity ? -delta : existing.quantity;
     this.undoStack.push(this.cartList.clone());
-    this.cartList.updateQuantity(productIdOrSku, size, delta);
+    existing.product.restoreStock(size, removeCount);
+    this.cartList.updateQuantity(productIdOrSku, size, -removeCount);
     return { ok: true, cart: this.getCartState() };
   }
 
   public undoLastCartAction(): CartSnapshotResponse {
     const previous = this.undoStack.pop();
     if (previous !== null) {
+      this.adjustInventoryForCart(this.cartList, 'restore');
       this.cartList = previous;
+      this.adjustInventoryForCart(this.cartList, 'decrement');
     }
     return this.getCartState();
   }
@@ -1093,6 +1190,7 @@ export class StoreBackendService {
   public clearCart(): CartSnapshotResponse {
     if (!this.cartList.isEmpty()) {
       this.undoStack.push(this.cartList.clone());
+      this.adjustInventoryForCart(this.cartList, 'restore');
       this.cartList.clear();
     }
     return this.getCartState();
@@ -1116,7 +1214,7 @@ export class StoreBackendService {
     this.orderSequence++;
     this.orderQueue.enqueue(order);
     this.cartList.clear();
-    // Clear undo stack after finalized order checkout
+    // Clear undo stack after finalized order checkout (stock remains reserved)
     while (!this.undoStack.isEmpty()) {
       this.undoStack.pop();
     }

@@ -1,10 +1,14 @@
 import { useState } from 'react';
-import type { StoreProduct } from '../utils/storeCatalog';
+import {
+  getTotalProductStock,
+  type StoreProduct,
+} from '../utils/storeCatalog';
 
 interface InteractiveWallShowcaseProps {
   wallImageSrc: string;
   wallAlt: string;
   products: readonly StoreProduct[];
+  liveInventory?: Readonly<Record<string, Readonly<Record<string, number>>>>;
   accentHex: string;
   glowRgba: string;
   onSelectProduct: (product: StoreProduct) => void;
@@ -15,6 +19,7 @@ export function InteractiveWallShowcase({
   wallImageSrc,
   wallAlt,
   products,
+  liveInventory,
   accentHex,
   glowRgba,
   onSelectProduct,
@@ -53,6 +58,19 @@ export function InteractiveWallShowcase({
       {products.map((product) => {
         const isHovered = hoveredId === product.id;
         const { leftPct, topPct, widthPct, heightPct } = product.wallBox;
+        const totalStock = getTotalProductStock(product, liveInventory);
+        const stockToneClass =
+          totalStock <= 0
+            ? 'text-red-400'
+            : totalStock <= 3
+              ? 'text-amber-400'
+              : 'text-emerald-400';
+        const stockLabel =
+          totalStock <= 0
+            ? 'Out of stock'
+            : totalStock <= 3
+              ? `Low stock: ${totalStock} left`
+              : `${totalStock} in stock`;
 
         const imgWidthPct = (100 / widthPct) * 100;
         const imgHeightPct = (100 / heightPct) * 100;
@@ -148,7 +166,13 @@ export function InteractiveWallShowcase({
                 className="font-mono-tabular block text-[11px]"
                 style={{ color: accentHex }}
               >
-                ${product.priceUsd} · Click for Details
+                ${product.priceUsd} ·{' '}
+                <span
+                  className={stockToneClass}
+                  data-testid={`wall-stock-${product.sku}`}
+                >
+                  {stockLabel}
+                </span>
               </span>
             </span>
           </button>

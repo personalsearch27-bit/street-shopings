@@ -1,37 +1,60 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Check, ShoppingBag, Sparkles } from 'lucide-react';
-import type { StoreProduct } from '../utils/storeCatalog';
+import {
+  getProductSizeStock,
+  type StoreProduct,
+} from '../utils/storeCatalog';
 
 interface ProductDetailViewProps {
   product: StoreProduct;
   wallImageSrc: string;
   accentHex: string;
+  liveInventory?: Readonly<Record<string, Readonly<Record<string, number>>>>;
   onAddToCart: (product: StoreProduct, size: string) => Promise<boolean> | void;
   onOpenCart: () => void;
   onClose: () => void;
+}
+
+function pickInitialSize(
+  product: StoreProduct,
+  liveInventory?: Readonly<Record<string, Readonly<Record<string, number>>>>
+): string {
+  const preferred =
+    product.sizes.length >= 3 ? product.sizes[2] : product.sizes[0] ?? 'One Size';
+  if (getProductSizeStock(product, preferred, liveInventory) > 0) {
+    return preferred;
+  }
+  for (let i = 0; i < product.sizes.length; i++) {
+    const candidate = product.sizes[i];
+    if (getProductSizeStock(product, candidate, liveInventory) > 0) {
+      return candidate;
+    }
+  }
+  return preferred;
 }
 
 export function ProductDetailView({
   product,
   wallImageSrc,
   accentHex,
+  liveInventory,
   onAddToCart,
   onOpenCart,
   onClose,
 }: ProductDetailViewProps) {
-  const defaultSize =
-    product.sizes.length >= 3 ? product.sizes[2] : product.sizes[0] ?? 'One Size';
-  const [selectedSize, setSelectedSize] = useState<string>(defaultSize);
+  const [selectedSize, setSelectedSize] = useState<string>(() =>
+    pickInitialSize(product, liveInventory)
+  );
   const [justAdded, setJustAdded] = useState(false);
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
 
   useEffect(() => {
-    setSelectedSize(
-      product.sizes.length >= 3 ? product.sizes[2] : product.sizes[0] ?? 'One Size'
-    );
+    setSelectedSize(pickInitialSize(product, liveInventory));
     setJustAdded(false);
     setAddError(null);
+    // Reset only when switching to a different product
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [product]);
 
   useEffect(() => {
@@ -45,13 +68,20 @@ export function ProductDetailView({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
+  const selectedStock = getProductSizeStock(product, selectedSize, liveInventory);
+  const isSelectedOutOfStock = selectedStock <= 0;
+
   const handleAdd = async () => {
+    if (isSelectedOutOfStock) {
+      setAddError(`Size ${selectedSize} is out of stock.`);
+      return;
+    }
     setAdding(true);
     setAddError(null);
     try {
       const result = await onAddToCart(product, selectedSize);
       if (result === false) {
-        setAddError('Could not add this item. Please try again.');
+        setAddError('Could not add this item — it may be out of stock.');
         return;
       }
       setJustAdded(true);
@@ -184,15 +214,26 @@ export function ProductDetailView({
 
             {/* Size Selector */}
             <div className="mt-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="font-brush text-sm text-zinc-300">
                   Select Size
                 </span>
-                <span
-                  className="font-mono-tabular text-xs"
-                  style={{ color: accentHex }}
-                >
-                  Selected: {selectedSize}
+                <span className="font-mono-tabular text-xs" data-testid="detail-selected-stock">
+                  <span style={{ color: accentHex }}>Selected: {selectedSize}</span>
+                  <span className="mx-1.5 text-zinc-600">·</span>
+                  <span
+                    className={
+                      selectedStock <= 0
+                        ? 'text-red-400'
+                        : selectedStock <= 2
+                          ? 'text-amber-400'
+                          : 'text-emerald-400'
+                    }
+                  >
+                    {selectedStock <= 0
+                      ? 'Out of stock'
+                      : `${selectedStock} left in stock`}
+                  </span>
                 </span>
               </div>
               <div
@@ -202,29 +243,46 @@ export function ProductDetailView({
               >
                 {product.sizes.map((size) => {
                   const isActive = selectedSize === size;
+                  const sizeStock = getProductSizeStock(product, size, liveInventory);
+                  const soldOut = sizeStock <= 0;
                   return (
                     <button
                       key={size}
                       type="button"
                       role="radio"
                       aria-checked={isActive}
+                      disabled={soldOut}
                       data-testid={`size-option-${size.replace(/\s+/g, '-')}`}
                       onClick={() => {
                         setSelectedSize(size);
                         setJustAdded(false);
+                        setAddError(null);
                       }}
-                      className={`font-mono-tabular rounded-md border py-2 text-xs transition-all duration-150 sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
-                        isActive
-                          ? 'bg-white/12 text-white shadow-[0_0_16px_rgba(255,42,31,0.28)]'
-                          : 'border-white/15 bg-zinc-950/75 text-zinc-400 hover:border-white/35 hover:text-zinc-100'
+                      className={`font-mono-tabular flex flex-col items-center justify-center rounded-md border py-1.5 text-xs transition-all duration-150 sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                        soldOut
+                          ? 'cursor-not-allowed border-white/8 bg-zinc-950/40 text-zinc-600'
+                          : isActive
+                            ? 'bg-white/12 text-white shadow-[0_0_16px_rgba(255,42,31,0.28)]'
+                            : 'border-white/15 bg-zinc-950/75 text-zinc-300 hover:border-white/35 hover:text-zinc-100'
                       }`}
                       style={
-                        isActive
+                        isActive && !soldOut
                           ? { borderColor: accentHex }
                           : undefined
                       }
                     >
-                      {size}
+                      <span className={soldOut ? 'line-through' : ''}>{size}</span>
+                      <span
+                        className={`text-[10px] leading-tight ${
+                          soldOut
+                            ? 'text-red-400/80'
+                            : sizeStock <= 2
+                              ? 'text-amber-400'
+                              : 'text-emerald-400/90'
+                        }`}
+                      >
+                        {soldOut ? 'Out' : `${sizeStock} left`}
+                      </span>
                     </button>
                   );
                 })}
@@ -245,16 +303,26 @@ export function ProductDetailView({
             <div className="flex flex-col gap-2.5 sm:flex-row">
               <button
                 type="button"
-                disabled={adding}
+                disabled={adding || isSelectedOutOfStock}
                 onClick={() => void handleAdd()}
                 data-testid="add-to-cart-btn"
                 style={{
-                  backgroundColor: justAdded ? '#16a34a' : accentHex,
-                  borderColor: justAdded ? '#22c55e' : accentHex,
+                  backgroundColor: isSelectedOutOfStock
+                    ? '#27272a'
+                    : justAdded
+                      ? '#16a34a'
+                      : accentHex,
+                  borderColor: isSelectedOutOfStock
+                    ? '#3f3f46'
+                    : justAdded
+                      ? '#22c55e'
+                      : accentHex,
                 }}
-                className="font-display flex flex-1 items-center justify-center gap-2 rounded-md border px-5 py-3 text-xl tracking-wider text-white shadow-[0_10px_28px_rgba(255,42,31,0.35)] transition-transform duration-150 hover:scale-[1.02] active:scale-95 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                className="font-display flex flex-1 items-center justify-center gap-2 rounded-md border px-5 py-3 text-xl tracking-wider text-white shadow-[0_10px_28px_rgba(255,42,31,0.35)] transition-transform duration-150 hover:scale-[1.02] active:scale-95 disabled:cursor-not-allowed disabled:opacity-60 disabled:shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               >
-                {justAdded ? (
+                {isSelectedOutOfStock ? (
+                  <span>Out of Stock</span>
+                ) : justAdded ? (
                   <>
                     <Check className="h-5 w-5" aria-hidden="true" />
                     <span>Added to Cart</span>

@@ -1,0 +1,196 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private Google-authenticated user profile stored strictly under the owner's UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name from Google Sign-In.",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address (private PII, owner-only read).",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional Google profile avatar URL.",
+          "minLength": 0,
+          "maxLength": 512
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "CartLineItem": {
+      "title": "Cart Line Item",
+      "description": "Persisted shopping cart node synced with the CS-250 Singly Linked List engine.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner UID matching parent userId.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sku": {
+          "type": "string",
+          "description": "Catalog SKU identifier (e.g. SD-101, TT-201).",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productId": {
+          "type": "string",
+          "description": "Canonical catalog product slug ID.",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productName": {
+          "type": "string",
+          "description": "Display name of the product.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "store": {
+          "type": "string",
+          "enum": ["sole-district", "thread-theory"],
+          "description": "Store identifier."
+        },
+        "size": {
+          "type": "string",
+          "description": "Selected size label (e.g. US 9, L, One Size).",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "unitPriceUsd": {
+          "type": "number",
+          "description": "Unit price in USD."
+        },
+        "quantity": {
+          "type": "integer",
+          "description": "Item quantity (1 to 99)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when line item was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when line item was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "sku",
+        "productId",
+        "productName",
+        "store",
+        "size",
+        "unitPriceUsd",
+        "quantity",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReservedOrder": {
+      "title": "Reserved Order",
+      "description": "Immutable order reservation generated from the shopping cart.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner UID matching parent userId.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderId": {
+          "type": "string",
+          "description": "Order confirmation ID (e.g. ORD-1001).",
+          "minLength": 3,
+          "maxLength": 48,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "itemCount": {
+          "type": "integer",
+          "description": "Total number of units reserved."
+        },
+        "totalCostUsd": {
+          "type": "number",
+          "description": "Recursive total cost computed by CS-250 backend engine."
+        },
+        "queuePosition": {
+          "type": "integer",
+          "description": "FIFO pickup queue position."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["reserved"],
+          "description": "Terminal client-created order status."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Short human-readable summary of SKUs and sizes.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the order was reserved."
+        }
+      },
+      "required": [
+        "ownerId",
+        "orderId",
+        "itemCount",
+        "totalCostUsd",
+        "queuePosition",
+        "status",
+        "summary",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile documents isolated per authenticated owner."
+    },
+    "/users/{userId}/cartItems/{itemId}": {
+      "schema": { "$ref": "#/entities/CartLineItem" },
+      "description": "Persistent shopping cart items owned by the parent user."
+    },
+    "/users/{userId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/ReservedOrder" },
+      "description": "Immutable reserved pickup orders owned by the parent user."
+    }
+  }
+}

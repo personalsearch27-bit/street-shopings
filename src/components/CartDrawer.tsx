@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  Code2,
   Minus,
   Plus,
   ShoppingBag,
@@ -8,7 +9,10 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import type { CartItem } from '../utils/storeCatalog';
+import {
+  getProductSizeStock,
+  type CartItem,
+} from '../utils/storeCatalog';
 
 export interface PlacedOrderSummary {
   orderId: string;
@@ -23,6 +27,7 @@ interface CartDrawerProps {
   totalItems: number;
   totalCostUsd: number;
   canUndo: boolean;
+  liveInventory?: Readonly<Record<string, Readonly<Record<string, number>>>>;
   busy?: boolean;
   errorMsg?: string | null;
   onClose: () => void;
@@ -30,6 +35,7 @@ interface CartDrawerProps {
   onUndo: () => void;
   onClearCart: () => void;
   onCheckout: () => Promise<PlacedOrderSummary | null>;
+  onViewCodeDetails?: () => void;
 }
 
 export function CartDrawer({
@@ -38,6 +44,7 @@ export function CartDrawer({
   totalItems,
   totalCostUsd,
   canUndo,
+  liveInventory,
   busy = false,
   errorMsg = null,
   onClose,
@@ -45,6 +52,7 @@ export function CartDrawer({
   onUndo,
   onClearCart,
   onCheckout,
+  onViewCodeDetails,
 }: CartDrawerProps) {
   const [placedOrder, setPlacedOrder] = useState<PlacedOrderSummary | null>(
     null
@@ -185,12 +193,30 @@ export function CartDrawer({
                 Your bag is empty
               </p>
               <p className="font-brush mt-1 text-sm text-zinc-500">
-                Click any item on the wall or use Catalog Search to add items here.
+                Click any item on the wall or use Search to add items here.
               </p>
+              {onViewCodeDetails && (
+                <button
+                  type="button"
+                  onClick={onViewCodeDetails}
+                  data-testid="cart-empty-view-cpp-btn"
+                  className="font-brush mt-5 flex items-center gap-1.5 rounded-md border border-white/15 bg-zinc-900 px-4 py-2 text-xs text-zinc-200 transition-colors hover:border-[#FF2A1F] hover:text-white"
+                >
+                  <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>View Add to Cart C++ &amp; Complexity</span>
+                </button>
+              )}
             </div>
           ) : (
             <ul className="space-y-3">
-              {items.map((item) => (
+              {items.map((item) => {
+                const remainingStock = getProductSizeStock(
+                  item.product,
+                  item.size,
+                  liveInventory
+                );
+                const maxReached = remainingStock <= 0;
+                return (
                 <li
                   key={`${item.product.id}-${item.size}`}
                   data-testid={`cart-item-${item.product.id}`}
@@ -220,6 +246,20 @@ export function CartDrawer({
                       <p className="font-brush text-xs text-zinc-400">
                         Size {item.size} · ${item.product.priceUsd} each
                       </p>
+                      <p
+                        className={`font-mono-tabular text-[11px] ${
+                          maxReached
+                            ? 'text-amber-400'
+                            : remainingStock <= 2
+                              ? 'text-amber-400/90'
+                              : 'text-emerald-400/90'
+                        }`}
+                        data-testid={`cart-stock-${item.product.sku}`}
+                      >
+                        {maxReached
+                          ? 'Max in bag (0 left)'
+                          : `${remainingStock} left in stock`}
+                      </p>
                     </div>
 
                     <div className="mt-2 flex items-center justify-between">
@@ -240,12 +280,12 @@ export function CartDrawer({
                         </span>
                         <button
                           type="button"
-                          disabled={busy}
+                          disabled={busy || maxReached}
                           onClick={() =>
                             onUpdateQuantity(item.product.id, item.size, 1)
                           }
                           aria-label={`Increase quantity of ${item.product.name}`}
-                          className="flex h-7 w-7 items-center justify-center rounded border border-white/15 bg-zinc-900 text-zinc-200 hover:border-white/40 disabled:opacity-50"
+                          className="flex h-7 w-7 items-center justify-center rounded border border-white/15 bg-zinc-900 text-zinc-200 hover:border-white/40 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
@@ -269,7 +309,8 @@ export function CartDrawer({
                     </div>
                   </div>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </div>
@@ -307,6 +348,17 @@ export function CartDrawer({
                 Reserve Order
               </button>
             </div>
+            {onViewCodeDetails && (
+              <button
+                type="button"
+                onClick={onViewCodeDetails}
+                data-testid="cart-view-cpp-btn"
+                className="font-brush mt-3 flex w-full items-center justify-center gap-1.5 rounded-md border border-white/10 bg-zinc-900/70 py-1.5 text-xs text-zinc-300 transition-colors hover:border-[#FF2A1F] hover:text-white"
+              >
+                <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Add to Cart C++ Code &amp; Time/Space Complexity</span>
+              </button>
+            )}
           </div>
         )}
       </div>

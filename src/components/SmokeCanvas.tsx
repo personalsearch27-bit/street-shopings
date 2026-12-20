@@ -16,7 +16,7 @@ type PuffTextures = Record<SmokeSeedParticle['tint'], HTMLCanvasElement>;
 
 const CANVAS_W = 960;
 const CANVAS_H = 540;
-const MAX_PARTICLES = 56;
+const MAX_PARTICLES = 22;
 
 function buildPuffTexture(
   r: number,
@@ -32,11 +32,11 @@ function buildPuffTexture(
   if (!ctx) return canvas;
 
   const lobes = [
-    { x: 0.5, y: 0.5, rad: 0.44, a: coreAlpha },
-    { x: 0.36, y: 0.47, rad: 0.34, a: coreAlpha * 0.8 },
-    { x: 0.64, y: 0.49, rad: 0.34, a: coreAlpha * 0.8 },
-    { x: 0.5, y: 0.35, rad: 0.32, a: coreAlpha * 0.7 },
-    { x: 0.48, y: 0.61, rad: 0.32, a: coreAlpha * 0.68 },
+    { x: 0.5, y: 0.5, rad: 0.42, a: coreAlpha },
+    { x: 0.36, y: 0.47, rad: 0.32, a: coreAlpha * 0.72 },
+    { x: 0.64, y: 0.49, rad: 0.32, a: coreAlpha * 0.72 },
+    { x: 0.5, y: 0.35, rad: 0.3, a: coreAlpha * 0.6 },
+    { x: 0.48, y: 0.61, rad: 0.3, a: coreAlpha * 0.58 },
   ];
 
   for (const lobe of lobes) {
@@ -45,7 +45,7 @@ function buildPuffTexture(
     const radius = lobe.rad * size;
     const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
     grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${lobe.a})`);
-    grad.addColorStop(0.42, `rgba(${r}, ${g}, ${b}, ${lobe.a * 0.54})`);
+    grad.addColorStop(0.42, `rgba(${r}, ${g}, ${b}, ${lobe.a * 0.48})`);
     grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
     ctx.fillStyle = grad;
     ctx.beginPath();
@@ -82,9 +82,9 @@ export function SmokeCanvas({
     if (!ctx) return;
 
     texturesRef.current = {
-      mist: buildPuffTexture(224, 230, 238, 0.84),
-      tungsten: buildPuffTexture(252, 242, 232, 0.8),
-      crimson: buildPuffTexture(255, 68, 52, 0.68),
+      mist: buildPuffTexture(224, 230, 238, 0.48),
+      tungsten: buildPuffTexture(252, 242, 232, 0.44),
+      crimson: buildPuffTexture(255, 68, 52, 0.36),
     };
 
     const tick = (now: number) => {
@@ -104,25 +104,25 @@ export function SmokeCanvas({
         const progress = p.life / p.maxLife;
         const drag = Math.pow(0.24, dt);
         p.vx *= drag;
-        p.x += p.vx * 48 * dt;
-        p.y += p.vy * 48 * dt;
-        p.vy -= 0.12 * dt;
+        p.x += p.vx * 44 * dt;
+        p.y += p.vy * 44 * dt;
+        p.vy -= 0.1 * dt;
         p.rotation += p.spin * dt;
 
         const currentRadius =
-          p.radius + (p.maxRadius - p.radius) * Math.pow(progress, 0.48);
+          p.radius + (p.maxRadius - p.radius) * Math.pow(progress, 0.5);
 
-        const fadeIn = Math.min(1, progress / 0.1);
-        const fadeOut = Math.pow(1 - progress, 1.3);
+        const fadeIn = Math.min(1, progress / 0.12);
+        const fadeOut = Math.pow(1 - progress, 1.45);
         const alpha = p.alpha * fadeIn * fadeOut;
 
         if (textures && alpha > 0.005) {
           const tex = textures[p.tint];
           ctx.save();
-          ctx.globalAlpha = Math.min(0.88, alpha);
+          ctx.globalAlpha = Math.min(0.36, alpha);
           ctx.translate(p.x, p.y);
           ctx.rotate(p.rotation);
-          ctx.scale(1.38, 0.84);
+          ctx.scale(1.28, 0.78);
           ctx.drawImage(
             tex,
             -currentRadius,
@@ -164,49 +164,51 @@ export function SmokeCanvas({
     };
   }, []);
 
-  // Erupt dense floor-level volumetric smoke burst on touchdown
+  // Subtle floor-level smoke burst on touchdown
   useEffect(() => {
     if (burstKey === 0) return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
     const { spreadPct: spread, originYPct: yPct } = latestPropsRef.current;
     const seeds = createSmokeBurstSeeds(
-      34,
+      12,
       CANVAS_W * 0.5,
       CANVAS_H * (yPct / 100),
-      CANVAS_W * (spread / 100)
+      CANVAS_W * (spread / 100) * 0.85
     );
 
-    const scale = CANVAS_W / 1280;
+    const scale = (CANVAS_W / 1280) * 0.65;
     for (const s of seeds) {
       s.radius *= scale;
       s.maxRadius *= scale;
+      s.alpha *= 0.44;
+      s.maxLife *= 0.78;
       particlesRef.current.push(s);
     }
 
     ensureLoopRunning.current();
   }, [burstKey]);
 
-  // Descending spotlight wake mist when vehicle enters from above
+  // Light descending wake mist when vehicle enters from above
   useEffect(() => {
     if (wakeKey === 0) return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 5; i++) {
       const side = i % 2 === 0 ? -1 : 1;
       particlesRef.current.push({
-        x: CANVAS_W * 0.5 + (Math.random() - 0.5) * CANVAS_W * 0.25,
-        y: CANVAS_H * (0.14 + Math.random() * 0.48),
-        vx: side * (0.45 + Math.random() * 1.25),
-        vy: 0.75 + Math.random() * 1.25,
-        radius: 28 + Math.random() * 24,
-        maxRadius: 76 + Math.random() * 44,
-        alpha: 0.28 + Math.random() * 0.18,
+        x: CANVAS_W * 0.5 + (Math.random() - 0.5) * CANVAS_W * 0.2,
+        y: CANVAS_H * (0.2 + Math.random() * 0.42),
+        vx: side * (0.35 + Math.random() * 0.85),
+        vy: 0.6 + Math.random() * 0.9,
+        radius: 18 + Math.random() * 14,
+        maxRadius: 48 + Math.random() * 26,
+        alpha: 0.1 + Math.random() * 0.08,
         life: 0,
-        maxLife: 1.15 + Math.random() * 0.65,
+        maxLife: 0.85 + Math.random() * 0.45,
         tint: i % 3 === 0 ? 'tungsten' : i % 4 === 0 ? 'crimson' : 'mist',
         rotation: Math.random() * Math.PI * 2,
-        spin: (Math.random() - 0.5) * 0.5,
+        spin: (Math.random() - 0.5) * 0.4,
       });
     }
 
